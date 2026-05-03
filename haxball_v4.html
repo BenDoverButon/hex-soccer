@@ -1,0 +1,665 @@
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<style>
+#wrap{position:relative;width:100%;font-family:monospace;user-select:none;}
+#gameCanvas{display:block;border-radius:10px;border:2px solid #1a4a0a;cursor:none;background:#2d7a1b;width:100%;}
+#hud{display:flex;justify-content:space-between;align-items:center;padding:8px 2px 2px;font-size:12px;color:var(--color-text-secondary);flex-wrap:wrap;gap:6px;}
+.rscore{color:#e55;font-weight:700;font-size:15px;}
+.bscore{color:#66f;font-weight:700;font-size:15px;}
+#statusMsg{font-weight:700;font-size:14px;color:var(--color-text-primary);min-width:80px;text-align:center;}
+#controls{display:flex;gap:6px;align-items:center;flex-wrap:wrap;}
+.hbtn{padding:4px 10px;border-radius:6px;border:1px solid var(--color-border-secondary);background:var(--color-background-secondary);color:var(--color-text-primary);cursor:pointer;font-family:monospace;font-size:11px;}
+.hbtn:hover{background:var(--color-background-tertiary);}
+#emojiPanel{position:absolute;bottom:52px;left:50%;transform:translateX(-50%);background:var(--color-background-primary);border:1px solid var(--color-border-secondary);border-radius:10px;padding:8px 16px;display:none;gap:8px;z-index:10;align-items:center;}
+#emojiPanel.open{display:flex;}
+#emojiPanel span{font-size:22px;cursor:pointer;padding:4px 8px;border-radius:6px;}
+#emojiPanel span:hover{background:var(--color-background-secondary);}
+.emoji-key{font-size:10px;color:var(--color-text-tertiary);display:block;text-align:center;margin-top:2px;}
+#energyWrap{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--color-text-secondary);}
+#energyBar{width:80px;height:7px;background:var(--color-background-tertiary);border-radius:4px;overflow:hidden;border:0.5px solid var(--color-border-secondary);}
+#energyFill{height:100%;width:100%;background:#4c4;border-radius:4px;}
+/* mobile overlay */
+#mobileOverlay{display:none;position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:5;}
+#mobileOverlay.active{display:block;}
+.mzone{position:absolute;pointer-events:all;}
+#joystickZone{left:0;bottom:0;width:45%;height:55%;}
+#rightZone{right:0;bottom:0;width:45%;height:55%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;}
+.mBtn{width:56px;height:56px;border-radius:50%;border:2px solid rgba(255,255,255,0.5);background:rgba(255,255,255,0.15);display:flex;align-items:center;justify-content:center;font-size:13px;color:#fff;pointer-events:all;touch-action:none;cursor:pointer;backdrop-filter:blur(2px);}
+.mBtn:active{background:rgba(255,255,255,0.3);}
+#jCanvas{position:absolute;bottom:16px;left:16px;border-radius:50%;opacity:0.55;}
+</style>
+<!-- LOBBY -->
+<div id="lobby" style="
+  font-family: monospace;
+  max-width: 360px;
+  margin: 40px auto;
+  padding: 32px;
+  border: 1px solid var(--color-border-secondary);
+  border-radius: 12px;
+  background: var(--color-background-primary);
+  display: flex; flex-direction: column; gap: 16px;
+">
+  <div style="font-size: 22px; font-weight: 700; text-align: center;">⚽ hex-soccer</div>
+  <div style="font-size: 12px; color: var(--color-text-secondary); text-align: center;">multiplayer · room codes</div>
+
+  <input id="nameInput" placeholder="your name" maxlength="16" style="
+    padding: 10px 12px; border-radius: 8px; font-family: monospace; font-size: 14px;
+    border: 1px solid var(--color-border-secondary);
+    background: var(--color-background-secondary);
+    color: var(--color-text-primary); width: 100%; box-sizing: border-box;
+  "/>
+
+  <button onclick="createRoom()" style="
+    padding: 10px; border-radius: 8px; font-family: monospace; font-size: 14px;
+    background: #2d7a1b; color: #fff; border: none; cursor: pointer; font-weight: 700;
+  ">create room</button>
+
+  <div style="display: flex; gap: 8px;">
+    <input id="codeInput" placeholder="room code" maxlength="4" style="
+      padding: 10px 12px; border-radius: 8px; font-family: monospace; font-size: 14px;
+      border: 1px solid var(--color-border-secondary);
+      background: var(--color-background-secondary);
+      color: var(--color-text-primary); flex: 1; box-sizing: border-box;
+      text-transform: uppercase;
+    "/>
+    <button onclick="joinRoom()" style="
+      padding: 10px 16px; border-radius: 8px; font-family: monospace; font-size: 14px;
+      background: #1a3a8f; color: #fff; border: none; cursor: pointer; font-weight: 700;
+    ">join</button>
+  </div>
+
+  <div id="lobbyError" style="color: #e55; font-size: 12px; text-align: center; min-height: 16px;"></div>
+</div>
+
+<!-- WAITING ROOM (shown after creating, before others join) -->
+<div id="waitingRoom" style="
+  display: none; font-family: monospace; max-width: 360px; margin: 40px auto; padding: 32px;
+  border: 1px solid var(--color-border-secondary); border-radius: 12px;
+  background: var(--color-background-primary); text-align: center; gap: 16px;
+  flex-direction: column;
+">
+  <div style="font-size: 18px; font-weight: 700;">room created ✅</div>
+  <div style="font-size: 13px; color: var(--color-text-secondary);">share this code with friends:</div>
+  <div id="displayCode" style="
+    font-size: 48px; font-weight: 700; letter-spacing: 12px;
+    color: #2d7a1b; padding: 16px; border-radius: 8px;
+    background: var(--color-background-secondary);
+  "></div>
+  <div style="font-size: 12px; color: var(--color-text-tertiary);">waiting for players...</div>
+  <div id="playerList" style="font-size: 13px; color: var(--color-text-secondary);"></div>
+  <button onclick="startGame()" style="
+    padding: 10px; border-radius: 8px; font-family: monospace; font-size: 14px;
+    background: #2d7a1b; color: #fff; border: none; cursor: pointer; font-weight: 700;
+  ">start game →</button>
+</div>
+
+<!-- GAME (hidden until started) -->
+<div id="gameWrapper" style="display: none;">
+  <!-- your existing game HTML goes here -->
+</div>
+<div id="wrap">
+  <canvas id="gameCanvas" width="960" height="600"></canvas>
+  <div id="mobileOverlay">
+    <div class="mzone" id="joystickZone"><canvas id="jCanvas" width="130" height="130"></canvas></div>
+    <div class="mzone" id="rightZone">
+      <div style="display:flex;gap:12px;">
+        <div class="mBtn" id="mSprint">⚡</div>
+        <div class="mBtn" id="mShoot">🦶</div>
+      </div>
+      <div style="display:flex;gap:12px;">
+        <div class="mBtn" id="mTackle">🤜</div>
+        <div class="mBtn" id="mEmoji">😄</div>
+      </div>
+    </div>
+  </div>
+  <div id="hud">
+    <div style="display:flex;gap:14px;align-items:center;">
+      <span class="rscore">RED <span id="redScore">0</span></span>
+      <span style="color:var(--color-text-tertiary)">vs</span>
+      <span class="bscore"><span id="blueScore">0</span> BLUE</span>
+    </div>
+    <span id="statusMsg"></span>
+    <div id="controls">
+      <div id="energyWrap">⚡<div id="energyBar"><div id="energyFill"></div></div></div>
+      <button class="hbtn" id="addBotBtn">+ bot</button>
+      <button class="hbtn" id="removeBotBtn">- bot</button>
+      <button class="hbtn" id="emojiToggleBtn">react [X]</button>
+      <button class="hbtn" id="mobileBtn">📱 mobile</button>
+      <button class="hbtn" id="resetBtn">reset</button>
+    </div>
+  </div>
+  <div id="emojiPanel">
+    <div style="text-align:center"><span id="e1">🔥</span><span class="emoji-key">1</span></div>
+    <div style="text-align:center"><span id="e2">😂</span><span class="emoji-key">2</span></div>
+    <div style="text-align:center"><span id="e3">👏</span><span class="emoji-key">3</span></div>
+  </div>
+</div>
+<script>
+  // ---- change this to your Render URL once deployed ----
+  const SERVER_URL = "https://YOUR-APP-NAME.onrender.com";
+
+  const socket = io(SERVER_URL, { autoConnect: false });
+  let myName = "", myTeam = "", myRoomCode = "";
+  let remotePlayers = {};   // other players keyed by socket id
+  let gameStarted = false;
+
+  function getLobbyName() {
+    const n = document.getElementById("nameInput").value.trim();
+    if (!n) { document.getElementById("lobbyError").textContent = "enter a name first"; return null; }
+    return n;
+  }
+
+  function createRoom() {
+    const name = getLobbyName(); if (!name) return;
+    myName = name;
+    socket.connect();
+    socket.emit("create_room", { name });
+  }
+
+  function joinRoom() {
+    const name = getLobbyName(); if (!name) return;
+    const code = document.getElementById("codeInput").value.trim().toUpperCase();
+    if (code.length !== 4) { document.getElementById("lobbyError").textContent = "code must be 4 characters"; return; }
+    myName = name;
+    socket.connect();
+    socket.emit("join_room", { name, code });
+  }
+
+  function startGame() {
+    document.getElementById("waitingRoom").style.display = "none";
+    document.getElementById("gameWrapper").style.display = "block";
+    gameStarted = true;
+  }
+
+  // ---- socket events ----
+  socket.on("room_joined", ({ code, team, players, ball, score, bots: serverBots }) => {
+    myTeam = team; myRoomCode = code;
+    document.getElementById("lobby").style.display = "none";
+    document.getElementById("waitingRoom").style.display = "flex";
+    document.getElementById("displayCode").textContent = code;
+    // if joining (not creating), go straight to game
+    const iAmCreator = Object.keys(players).length === 1;
+    if (!iAmCreator) startGame();
+    syncFromServer(players, ball, score, serverBots);
+  });
+
+  socket.on("room_error", (msg) => {
+    document.getElementById("lobbyError").textContent = msg;
+  });
+
+  socket.on("player_joined", ({ players }) => {
+    updatePlayerList(players);
+    syncPlayers(players);
+  });
+
+  socket.on("player_left", ({ id, players }) => {
+    delete remotePlayers[id];
+    updatePlayerList(players);
+  });
+
+  socket.on("player_state", ({ id, ...state }) => {
+    if (!remotePlayers[id]) remotePlayers[id] = {};
+    Object.assign(remotePlayers[id], state);
+  });
+
+  socket.on("ball_state", (ballState) => {
+    // only apply if we don't have the ball (avoid conflict)
+    if (!hasBall) Object.assign(ball, ballState);
+  });
+
+  socket.on("goal", ({ team, score: newScore, players, ball: newBall }) => {
+    score.red = newScore.red; score.blue = newScore.blue;
+    document.getElementById("redScore").textContent = score.red;
+    document.getElementById("blueScore").textContent = score.blue;
+    celebrate(team === "red" ? "RED SCORES! 🎉" : "BLUE SCORES! 🎉");
+    syncFromServer(players, newBall, newScore, bots);
+  });
+
+  socket.on("bots_updated", (serverBots) => { bots = serverBots; });
+
+  socket.on("player_emoji", ({ id, emoji }) => {
+    const p = remotePlayers[id];
+    if (p) floatingEmojis.push({ char: emoji, x: p.x, y: p.y - 26, life: 90, maxLife: 90 });
+  });
+
+  function syncFromServer(players, serverBall, serverScore, serverBots) {
+    Object.assign(ball, serverBall);
+    bots = serverBots || [];
+    remotePlayers = {};
+    Object.entries(players).forEach(([id, p]) => {
+      if (id !== socket.id) remotePlayers[id] = p;
+    });
+  }
+
+  function syncPlayers(players) {
+    Object.entries(players).forEach(([id, p]) => {
+      if (id !== socket.id) remotePlayers[id] = p;
+    });
+  }
+
+  function updatePlayerList(players) {
+    const list = document.getElementById("playerList");
+    list.innerHTML = Object.values(players)
+      .map(p => `<span style="color:${p.team==='red'?'#e55':'#66f'}">${p.name} (${p.team})</span>`)
+      .join("  ·  ");
+  }
+
+  // ---- hook into game loop (call these from your update() function) ----
+  function netSendPlayer() {
+    if (!gameStarted) return;
+    socket.emit("player_update", {
+      x: player.x, y: player.y, vx: player.vx, vy: player.vy,
+      angle: player.angle, hasBall, energy, exhausted,
+      sprinting: (keys['ShiftLeft']||keys['ShiftRight'])&&!exhausted
+    });
+  }
+
+  function netSendBall() {
+    if (!gameStarted) return;
+    socket.emit("ball_update", { x: ball.x, y: ball.y, vx: ball.vx, vy: ball.vy });
+  }
+
+  function netGoal(team) {
+    if (!gameStarted) return;
+    socket.emit("goal_scored", { team });
+  }
+
+  // override these in game to also send over network
+  // in your celebrate() -> also call netGoal(team)  [only call from the player who scored]
+  // in your update() end -> call netSendPlayer(); if(hasBall) netSendBall();
+  // in your addBot() -> socket.emit("add_bot")
+  // in your removeBot() -> socket.emit("remove_bot")
+  // in your spawnEmoji() -> socket.emit("emoji", { emoji: char })
+  // in your doTackle() on success -> socket.emit("tackle_success", { botId: b.id })
+</script>
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const CW = canvas.width, CH = canvas.height;
+const FIELD = {x:70,y:55,w:CW-140,h:CH-110};
+const GOAL_H=110, GOAL_D=10;
+const redGoal  = {x:FIELD.x-GOAL_D,      y:FIELD.y+FIELD.h/2-GOAL_H/2, w:GOAL_D, h:GOAL_H};
+const blueGoal = {x:FIELD.x+FIELD.w,     y:FIELD.y+FIELD.h/2-GOAL_H/2, w:GOAL_D, h:GOAL_H};
+const PR=16, BR=11;
+const BASE_ACCEL=0.55, SPRINT_ACCEL=1.1;
+const BASE_MAX=2.2, SPRINT_MAX=4.2;
+const FRICTION=0.82, BFRICTION=0.978;
+const KICK_POWER=14, CHARGE_RATE=0.038;
+const DRIBBLE=PR+BR+2;
+const MAX_EN=100, DRAIN=1.2, REGEN=0.55;
+const TACKLE_R=38, TACKLE_CD=60;
+
+let score={red:0,blue:0};
+let keys={}, mobileKeys={};
+let hasBall=false, chargeAmt=0;
+let celebrating=false, celebTimer=0;
+let emojiOpen=false, floatingEmojis=[];
+let energy=MAX_EN, exhausted=false;
+let tackleCd=0;
+let bots=[];
+let mobileMode=false;
+
+// joystick state
+let jActive=false, jStartX=0, jStartY=0, jDX=0, jDY=0;
+
+let player={}, ball={};
+function initPositions(){
+  player={x:FIELD.x+FIELD.w*0.3, y:FIELD.y+FIELD.h/2, vx:0,vy:0,angle:0};
+  ball={x:FIELD.x+FIELD.w/2, y:FIELD.y+FIELD.h/2, vx:0,vy:0};
+  hasBall=false; chargeAmt=0; tackleCd=0;
+  bots.forEach(b=>{ b.hasBall=false; b.vx=0; b.vy=0; });
+}
+
+function makeBotAt(x,y){
+  return {x,y,vx:0,vy:0,angle:Math.PI,hasBall:false,tackleCd:0};
+}
+function addBot(){
+  const positions=[
+    {x:FIELD.x+FIELD.w*0.7, y:FIELD.y+FIELD.h/2},
+    {x:FIELD.x+FIELD.w*0.75,y:FIELD.y+FIELD.h*0.3},
+    {x:FIELD.x+FIELD.w*0.75,y:FIELD.y+FIELD.h*0.7},
+    {x:FIELD.x+FIELD.w*0.85,y:FIELD.y+FIELD.h*0.4},
+    {x:FIELD.x+FIELD.w*0.85,y:FIELD.y+FIELD.h*0.6},
+  ];
+  if(bots.length<positions.length){
+    const p=positions[bots.length];
+    bots.push(makeBotAt(p.x,p.y));
+  }
+}
+function removeBot(){ if(bots.length>0) bots.pop(); }
+
+initPositions();
+
+// keyboard
+window.addEventListener('keydown',e=>{
+  const t=['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','KeyX','ShiftLeft','ShiftRight','Digit1','Digit2','Digit3','KeyQ'];
+  if(t.includes(e.code)) e.preventDefault();
+  keys[e.code]=true;
+  if(e.code==='KeyX'){toggleEmoji();return;}
+  if(e.code==='KeyQ'&&!celebrating) doTackle();
+  if(emojiOpen){
+    if(e.code==='Digit1'){spawnEmoji('🔥');closeEmoji();return;}
+    if(e.code==='Digit2'){spawnEmoji('😂');closeEmoji();return;}
+    if(e.code==='Digit3'){spawnEmoji('👏');closeEmoji();return;}
+  }
+});
+window.addEventListener('keyup',e=>{ keys[e.code]=false; });
+
+// HUD buttons
+function toggleEmoji(){emojiOpen=!emojiOpen;document.getElementById('emojiPanel').classList.toggle('open',emojiOpen);}
+function closeEmoji(){emojiOpen=false;document.getElementById('emojiPanel').classList.remove('open');}
+['e1','e2','e3'].forEach((id,i)=>{
+  document.getElementById(id).addEventListener('click',()=>{spawnEmoji(['🔥','😂','👏'][i]);closeEmoji();});
+});
+document.getElementById('emojiToggleBtn').addEventListener('click',toggleEmoji);
+document.getElementById('addBotBtn').addEventListener('click',addBot);
+document.getElementById('removeBotBtn').addEventListener('click',removeBot);
+document.getElementById('resetBtn').addEventListener('click',()=>{
+  score.red=0;score.blue=0;
+  document.getElementById('redScore').textContent=0;
+  document.getElementById('blueScore').textContent=0;
+  document.getElementById('statusMsg').textContent='';
+  celebrating=false;celebTimer=0;energy=MAX_EN;exhausted=false;
+  bots=[];initPositions();
+});
+document.getElementById('mobileBtn').addEventListener('click',()=>{
+  mobileMode=!mobileMode;
+  document.getElementById('mobileOverlay').classList.toggle('active',mobileMode);
+  document.getElementById('mobileBtn').textContent=mobileMode?'⌨️ keyboard':'📱 mobile';
+  if(mobileMode) initJoystick();
+});
+
+// mobile right buttons
+document.getElementById('mSprint').addEventListener('pointerdown',()=>mobileKeys.sprint=true);
+document.getElementById('mSprint').addEventListener('pointerup',()=>mobileKeys.sprint=false);
+document.getElementById('mShoot').addEventListener('pointerdown',()=>mobileKeys.shoot=true);
+document.getElementById('mShoot').addEventListener('pointerup',()=>{mobileKeys.shoot=false;mobileKeys.shootRelease=true;});
+document.getElementById('mTackle').addEventListener('pointerdown',()=>doTackle());
+document.getElementById('mEmoji').addEventListener('pointerdown',()=>toggleEmoji());
+
+// joystick
+const jCanvas=document.getElementById('jCanvas');
+const jCtx=jCanvas.getContext('2d');
+const JR=55, JTHUMB=20;
+
+function initJoystick(){
+  const zone=document.getElementById('joystickZone');
+  zone.addEventListener('pointerdown',e=>{
+    jActive=true; const r=jCanvas.getBoundingClientRect();
+    jStartX=r.left+JR; jStartY=r.top+JR;
+    updateJoy(e);
+  });
+  zone.addEventListener('pointermove',e=>{ if(jActive) updateJoy(e); });
+  zone.addEventListener('pointerup',()=>{ jActive=false; jDX=0; jDY=0; drawJoystick(0,0); });
+}
+function updateJoy(e){
+  let dx=e.clientX-jStartX, dy=e.clientY-jStartY;
+  const d=Math.hypot(dx,dy);
+  if(d>JR){dx=dx/d*JR;dy=dy/d*JR;}
+  jDX=dx/JR; jDY=dy/JR;
+  drawJoystick(dx,dy);
+}
+function drawJoystick(dx,dy){
+  jCtx.clearRect(0,0,130,130);
+  jCtx.beginPath();jCtx.arc(JR,JR,JR,0,Math.PI*2);
+  jCtx.strokeStyle='rgba(255,255,255,0.4)';jCtx.lineWidth=2;jCtx.stroke();
+  jCtx.fillStyle='rgba(255,255,255,0.1)';jCtx.fill();
+  jCtx.beginPath();jCtx.arc(JR+dx,JR+dy,JTHUMB,0,Math.PI*2);
+  jCtx.fillStyle='rgba(255,255,255,0.55)';jCtx.fill();
+}
+drawJoystick(0,0);
+
+function spawnEmoji(char){ floatingEmojis.push({char,x:player.x,y:player.y-PR-10,life:90,maxLife:90}); }
+function clamp(v,lo,hi){return Math.max(lo,Math.min(hi,v));}
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y);}
+
+function doTackle(){
+  if(tackleCd>0) return;
+  // check each bot
+  for(let b of bots){
+    if(b.hasBall && dist(player,b)<TACKLE_R){
+      b.hasBall=false;
+      b.vx=(Math.random()-0.5)*2; b.vy=(Math.random()-0.5)*2;
+      // loose ball pops away
+      ball.x=b.x+Math.cos(b.angle)*DRIBBLE;
+      ball.y=b.y+Math.sin(b.angle)*DRIBBLE;
+      ball.vx=Math.cos(player.angle)*3;
+      ball.vy=Math.sin(player.angle)*3;
+      spawnEmoji('🤜'); tackleCd=TACKLE_CD; return;
+    }
+  }
+  tackleCd=TACKLE_CD;
+  // tackle lunge visual only
+  spawnEmoji('💨');
+}
+
+function checkGoal(){
+  const inRed =ball.x<=redGoal.x+redGoal.w &&ball.y>=redGoal.y &&ball.y<=redGoal.y+redGoal.h&&ball.x>=redGoal.x;
+  const inBlue=ball.x>=blueGoal.x           &&ball.y>=blueGoal.y&&ball.y<=blueGoal.y+blueGoal.h&&ball.x<=blueGoal.x+blueGoal.w;
+  if(inRed) {score.blue++;document.getElementById('blueScore').textContent=score.blue;celebrate('BLUE SCORES! 🎉');}
+  if(inBlue){score.red++; document.getElementById('redScore').textContent=score.red;  celebrate('RED SCORES! 🎉');}
+}
+function celebrate(msg){
+  celebrating=true;celebTimer=160;
+  document.getElementById('statusMsg').textContent=msg;
+  hasBall=false;chargeAmt=0;
+  bots.forEach(b=>b.hasBall=false);
+}
+
+function updateEnergy(sprinting,moving){
+  if(sprinting&&moving&&!exhausted){
+    energy=Math.max(0,energy-DRAIN);
+    if(energy===0) exhausted=true;
+  } else {
+    energy=Math.min(MAX_EN,energy+REGEN);
+    if(exhausted&&energy>=30) exhausted=false;
+  }
+  const pct=energy/MAX_EN;
+  const fill=document.getElementById('energyFill');
+  fill.style.width=(pct*100)+'%';
+  fill.style.background=exhausted?'#e55':pct>0.5?'#4c4':pct>0.25?'#ca4':'#e74';
+}
+
+function updateBots(){
+  for(let b of bots){
+    if(b.hasBall){
+      ball.x=b.x+Math.cos(b.angle)*DRIBBLE;
+      ball.y=b.y+Math.sin(b.angle)*DRIBBLE;
+      ball.vx=0;ball.vy=0;
+    } else {
+      // pick up ball if close
+      if(!hasBall && dist(b,ball)<PR+BR+2){
+        b.hasBall=true;
+        b.angle=Math.atan2(ball.y-b.y,ball.x-b.x);
+      }
+    }
+    // bot is idle — just drift to a slow stop
+    b.vx*=0.9; b.vy*=0.9;
+    b.x+=b.vx; b.y+=b.vy;
+    b.x=clamp(b.x,FIELD.x+PR,FIELD.x+FIELD.w-PR);
+    b.y=clamp(b.y,FIELD.y+PR,FIELD.y+FIELD.h-PR);
+    if(b.tackleCd>0) b.tackleCd--;
+  }
+}
+
+function update(){
+  floatingEmojis.forEach(e=>e.life--);
+  floatingEmojis=floatingEmojis.filter(e=>e.life>0);
+  if(tackleCd>0) tackleCd--;
+  if(celebrating){celebTimer--;if(celebTimer<=0){celebrating=false;document.getElementById('statusMsg').textContent='';initPositions();}return;}
+
+  // input
+  let dx=0,dy=0;
+  if(mobileMode){
+    if(Math.abs(jDX)>0.1||Math.abs(jDY)>0.1){dx=jDX;dy=jDY;}
+  } else {
+    if(keys['KeyW']||keys['ArrowUp'])    dy-=1;
+    if(keys['KeyS']||keys['ArrowDown'])  dy+=1;
+    if(keys['KeyA']||keys['ArrowLeft'])  dx-=1;
+    if(keys['KeyD']||keys['ArrowRight']) dx+=1;
+  }
+  const moving=(Math.abs(dx)>0.05||Math.abs(dy)>0.05);
+  const wantSprint=mobileMode?mobileKeys.sprint:(keys['ShiftLeft']||keys['ShiftRight']);
+  const sprinting=wantSprint&&!exhausted&&energy>0;
+  updateEnergy(sprinting,moving);
+
+  if(moving){
+    const len=Math.hypot(dx,dy)||1;
+    const accel=sprinting?SPRINT_ACCEL:BASE_ACCEL;
+    player.vx+=(dx/len)*accel; player.vy+=(dy/len)*accel;
+    player.angle=Math.atan2(dy,dx);
+  }
+  player.vx*=FRICTION; player.vy*=FRICTION;
+  const maxSpd=sprinting?SPRINT_MAX:BASE_MAX;
+  const spd=Math.hypot(player.vx,player.vy);
+  if(spd>maxSpd){player.vx=player.vx/spd*maxSpd;player.vy=player.vy/spd*maxSpd;}
+  player.x+=player.vx; player.y+=player.vy;
+  player.x=clamp(player.x,FIELD.x+PR,FIELD.x+FIELD.w-PR);
+  player.y=clamp(player.y,FIELD.y+PR,FIELD.y+FIELD.h-PR);
+
+  // mobile shoot
+  const wantShoot=mobileMode?mobileKeys.shoot:keys['Space'];
+  const shootReleased=mobileMode?mobileKeys.shootRelease:false;
+
+  if(hasBall){
+    ball.x=player.x+Math.cos(player.angle)*DRIBBLE;
+    ball.y=player.y+Math.sin(player.angle)*DRIBBLE;
+    ball.vx=0;ball.vy=0;
+    if(wantShoot){
+      chargeAmt=Math.min(1,chargeAmt+CHARGE_RATE);
+    } else if(chargeAmt>0){
+      const power=KICK_POWER*(0.28+chargeAmt*0.72);
+      ball.vx=Math.cos(player.angle)*power;
+      ball.vy=Math.sin(player.angle)*power;
+      hasBall=false;chargeAmt=0;
+    }
+    if(shootReleased) mobileKeys.shootRelease=false;
+  } else {
+    ball.vx*=BFRICTION;ball.vy*=BFRICTION;
+    ball.x+=ball.vx;ball.y+=ball.vy;
+    const L=FIELD.x+BR,R=FIELD.x+FIELD.w-BR,T=FIELD.y+BR,B=FIELD.y+FIELD.h-BR;
+    const inRN=ball.y>=redGoal.y&&ball.y<=redGoal.y+redGoal.h;
+    const inBN=ball.y>=blueGoal.y&&ball.y<=blueGoal.y+blueGoal.h;
+    if(ball.x<L){if(inRN&&ball.x>=FIELD.x-GOAL_D)checkGoal();else{ball.x=L;ball.vx=Math.abs(ball.vx)*0.72;}}
+    if(ball.x>R){if(inBN&&ball.x<=FIELD.x+FIELD.w+GOAL_D)checkGoal();else{ball.x=R;ball.vx=-Math.abs(ball.vx)*0.72;}}
+    if(ball.y<T){ball.y=T;ball.vy=Math.abs(ball.vy)*0.72;}
+    if(ball.y>B){ball.y=B;ball.vy=-Math.abs(ball.vy)*0.72;}
+    // player picks up ball
+    const anyBotHas=bots.some(b=>b.hasBall);
+    if(!anyBotHas&&dist(player,ball)<PR+BR+2){
+      hasBall=true;chargeAmt=0;
+      player.angle=Math.atan2(ball.y-player.y,ball.x-player.x);
+    }
+  }
+  updateBots();
+}
+
+// ---- DRAW ----
+function drawField(){
+  ctx.fillStyle='#2d7a1b';ctx.fillRect(0,0,CW,CH);
+  for(let i=0;i<8;i++){if(i%2===0){ctx.fillStyle='rgba(0,0,0,0.06)';ctx.fillRect(FIELD.x+i*FIELD.w/8,FIELD.y,FIELD.w/8,FIELD.h);}}
+  ctx.strokeStyle='rgba(255,255,255,0.75)';ctx.lineWidth=2;ctx.strokeRect(FIELD.x,FIELD.y,FIELD.w,FIELD.h);
+  ctx.beginPath();ctx.moveTo(FIELD.x+FIELD.w/2,FIELD.y);ctx.lineTo(FIELD.x+FIELD.w/2,FIELD.y+FIELD.h);ctx.stroke();
+  ctx.beginPath();ctx.arc(FIELD.x+FIELD.w/2,FIELD.y+FIELD.h/2,60,0,Math.PI*2);ctx.stroke();
+  ctx.beginPath();ctx.arc(FIELD.x+FIELD.w/2,FIELD.y+FIELD.h/2,3,0,Math.PI*2);ctx.fillStyle='rgba(255,255,255,0.75)';ctx.fill();
+  const bH=180,bW=65;ctx.strokeStyle='rgba(255,255,255,0.4)';
+  ctx.strokeRect(FIELD.x,FIELD.y+FIELD.h/2-bH/2,bW,bH);
+  ctx.strokeRect(FIELD.x+FIELD.w-bW,FIELD.y+FIELD.h/2-bH/2,bW,bH);
+}
+function drawGoals(){
+  ctx.fillStyle='rgba(230,60,60,0.22)';ctx.fillRect(redGoal.x,redGoal.y,redGoal.w,redGoal.h);
+  ctx.strokeStyle='#e55';ctx.lineWidth=3;ctx.strokeRect(redGoal.x,redGoal.y,redGoal.w,redGoal.h);
+  ctx.fillStyle='rgba(80,80,240,0.22)';ctx.fillRect(blueGoal.x,blueGoal.y,blueGoal.w,blueGoal.h);
+  ctx.strokeStyle='#66f';ctx.lineWidth=3;ctx.strokeRect(blueGoal.x,blueGoal.y,blueGoal.w,blueGoal.h);
+  ctx.font='bold 11px monospace';ctx.textAlign='center';
+  ctx.fillStyle='#e55';ctx.fillText('RED',redGoal.x+redGoal.w/2,redGoal.y-5);
+  ctx.fillStyle='#66f';ctx.fillText('BLUE',blueGoal.x+blueGoal.w/2,blueGoal.y-5);
+}
+function drawBall(){
+  ctx.save();ctx.shadowBlur=8;ctx.shadowColor='rgba(0,0,0,0.45)';
+  ctx.beginPath();ctx.arc(ball.x,ball.y,BR,0,Math.PI*2);
+  ctx.fillStyle='#f5f5f5';ctx.fill();ctx.strokeStyle='#333';ctx.lineWidth=1.5;ctx.stroke();ctx.restore();
+  ctx.beginPath();ctx.arc(ball.x,ball.y,BR*0.5,0,Math.PI*2);ctx.strokeStyle='#555';ctx.lineWidth=1;ctx.stroke();
+  const pts=[0,Math.PI*2/5,Math.PI*4/5,Math.PI*6/5,Math.PI*8/5];
+  for(let a of pts){ctx.beginPath();ctx.moveTo(ball.x+Math.cos(a)*BR*0.5,ball.y+Math.sin(a)*BR*0.5);ctx.lineTo(ball.x+Math.cos(a)*BR,ball.y+Math.sin(a)*BR);ctx.stroke();}
+}
+function drawPlayerCircle(x,y,angle,color,hasBallFlag,isExhausted,isSprinting,chargeA,tackleCooldown,maxCd){
+  ctx.save();ctx.shadowBlur=10;ctx.shadowColor='rgba(0,0,0,0.4)';
+  ctx.beginPath();ctx.arc(x,y,PR,0,Math.PI*2);
+  ctx.fillStyle=isSprinting?lighten(color):color;ctx.fill();
+  ctx.strokeStyle='#fff';ctx.lineWidth=isSprinting?3:2.5;ctx.stroke();ctx.restore();
+  // sprint trail
+  if(isSprinting){
+    ctx.save();ctx.translate(x,y);ctx.rotate(angle+Math.PI);
+    for(let t=0;t<3;t++){const off=(Date.now()/80+t*8)%20;ctx.globalAlpha=Math.max(0,(20-off)/20)*0.35;ctx.beginPath();ctx.arc(off*1.1,0,PR*(1-off/24),0,Math.PI*2);ctx.fillStyle='rgba(255,180,80,0.7)';ctx.fill();}
+    ctx.restore();
+  }
+  // direction arrow
+  ctx.save();ctx.translate(x,y);ctx.rotate(angle);
+  ctx.beginPath();ctx.moveTo(PR*0.5,0);ctx.lineTo(PR,5);ctx.lineTo(PR,-5);ctx.closePath();
+  ctx.fillStyle='rgba(255,255,255,0.55)';ctx.fill();ctx.restore();
+  // possession ring
+  if(hasBallFlag){
+    ctx.beginPath();ctx.arc(x,y,PR+5,0,Math.PI*2);ctx.strokeStyle='rgba(255,220,40,0.55)';ctx.lineWidth=2;ctx.stroke();
+    if(chargeA>0){ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.beginPath();ctx.arc(0,0,PR+8,-0.5,-0.5+chargeA*2.6);ctx.strokeStyle=`hsl(${55-chargeA*55},100%,55%)`;ctx.lineWidth=3;ctx.stroke();ctx.restore();}
+  }
+  // tackle cooldown arc
+  if(tackleCooldown>0){
+    const prog=1-tackleCooldown/maxCd;
+    ctx.save();ctx.translate(x,y);
+    ctx.beginPath();ctx.arc(0,0,PR+4,-Math.PI/2,-Math.PI/2+prog*Math.PI*2);
+    ctx.strokeStyle='rgba(255,120,60,0.7)';ctx.lineWidth=2;ctx.stroke();ctx.restore();
+  }
+  if(isExhausted){ctx.font='12px serif';ctx.textAlign='center';ctx.fillText('😮‍💨',x,y-PR-8);}
+}
+function lighten(hex){return hex==='#e44'?'#ff7744':'#8899ff';}
+
+function drawBots(){
+  for(let b of bots){
+    drawPlayerCircle(b.x,b.y,b.angle,'#55b',b.hasBall,false,false,0,b.tackleCd,TACKLE_CD);
+    ctx.font='bold 9px monospace';ctx.textAlign='center';ctx.fillStyle='#fff';
+    ctx.fillText('BOT',b.x,b.y+3.5);
+  }
+}
+function drawTackleIndicator(){
+  if(tackleCd===0){
+    ctx.beginPath();ctx.arc(player.x,player.y,TACKLE_R,0,Math.PI*2);
+    ctx.strokeStyle='rgba(255,255,100,0.10)';ctx.lineWidth=1;ctx.setLineDash([3,5]);ctx.stroke();ctx.setLineDash([]);
+  }
+}
+function drawTrajectory(){
+  if(!hasBall)return;
+  const a=player.angle,p=0.28+chargeAmt*0.72;
+  ctx.save();ctx.setLineDash([4,7]);ctx.strokeStyle='rgba(255,230,60,0.3)';ctx.lineWidth=1.5;
+  ctx.beginPath();ctx.moveTo(ball.x,ball.y);ctx.lineTo(ball.x+Math.cos(a)*KICK_POWER*p*9,ball.y+Math.sin(a)*KICK_POWER*p*9);
+  ctx.stroke();ctx.setLineDash([]);ctx.restore();
+}
+function drawFloatingEmojis(){
+  floatingEmojis.forEach(e=>{const t=e.life/e.maxLife;ctx.save();ctx.globalAlpha=t;ctx.font=`${Math.round(20+(1-t)*8)}px serif`;ctx.textAlign='center';ctx.fillText(e.char,e.x,e.y-(1-t)*40);ctx.restore();});
+}
+function drawGoalCelebration(){
+  if(!celebrating)return;
+  ctx.save();ctx.fillStyle='rgba(0,0,0,0.3)';ctx.fillRect(0,0,CW,CH);
+  const scale=Math.min(1.25,0.6+(160-celebTimer)*0.04);
+  ctx.translate(CW/2,CH/2);ctx.scale(scale,scale);
+  ctx.font='bold 58px monospace';ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.strokeStyle='#111';ctx.lineWidth=5;ctx.strokeText('GOAL!',0,0);
+  ctx.fillStyle='#fff';ctx.fillText('GOAL!',0,0);ctx.restore();
+}
+
+const wantSprint=()=>mobileMode?mobileKeys.sprint:(keys['ShiftLeft']||keys['ShiftRight']);
+
+function loop(){
+  update();
+  drawField();drawGoals();
+  drawTackleIndicator();
+  drawBall();drawTrajectory();
+  drawBots();
+  const sprinting=wantSprint()&&!exhausted&&energy>0;
+  drawPlayerCircle(player.x,player.y,player.angle,'#e44',hasBall,exhausted,sprinting,chargeAmt,tackleCd,TACKLE_CD);
+  drawFloatingEmojis();drawGoalCelebration();
+  requestAnimationFrame(loop);
+}
+canvas.setAttribute('tabindex','0');
+canvas.addEventListener('click',()=>canvas.focus());
+loop();
+</script>
